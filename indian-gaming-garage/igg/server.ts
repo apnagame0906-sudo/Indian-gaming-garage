@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { randomBytes, randomInt, createHash } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import pg from 'pg';
+import { CH1, SPOTS, CHAPTERS, TITLES } from './missions.ts';
 
 const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 await db.query(`
@@ -12,12 +13,8 @@ CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INT REFERENC
 CREATE TABLE IF NOT EXISTS missions(user_id INT PRIMARY KEY REFERENCES users, step INT NOT NULL DEFAULT 0, mistakes INT NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS transactions(id SERIAL PRIMARY KEY, user_id INT REFERENCES users, kind TEXT, amount INT, UNIQUE(user_id,kind));`);
 
-// answers stay on the server
-const STEPS = [
-  { q: 'The module does not read the song. What do you do to the SD card?', o: ['Format it as NTFS', 'Format it as FAT32 and add mp3/0001.mp3', 'Rename the card'], a: 1 },
-  { q: 'Serial commands are noisy. What goes on the RX line?', o: ['A 1 kΩ resistor in series', 'A direct 12 V feed', 'A second speaker'], a: 0 },
-  { q: 'Where does the small speaker connect?', o: ['VCC and GND', 'TX and RX', 'SPK_1 and SPK_2'], a: 2 },
-];
+await db.query(`CREATE TABLE IF NOT EXISTS campaign(user_id INT PRIMARY KEY REFERENCES users, mission INT NOT NULL DEFAULT 1,
+  step INT NOT NULL DEFAULT 0, mistakes INT NOT NULL DEFAULT 0, xp INT NOT NULL DEFAULT 0, earned INT NOT NULL DEFAULT 0)`);
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 type P = WebSocket & { uid?: number; name?: string; room?: string; x: number; z: number; y: number; r: number; t: number; hits: number[] };
 const rooms = new Map<string, Set<P>>();
@@ -34,10 +31,14 @@ function leave(p: P) {
   set.size ? roster(p.room!) : rooms.delete(p.room!);
   p.room = undefined;
 }
+async function row(uid: number) {
+  await db.query('INSERT INTO campaign(user_id) VALUES($1) ON CONFLICT DO NOTHING', [uid]);
+  return (await db.query('SELECT c.*,u.money,u.reputation FROM campaign c JOIN users u ON u.id=user_id WHERE id=$1', [uid])).rows[0];
+}
 async function state(p: P) {
-  const u = (await db.query('SELECT money,reputation,step FROM users JOIN missions ON user_id=id WHERE id=$1', [p.uid])).rows[0];
-  const s = STEPS[u.step];
-  send(p, { type: 'state', ...u, task: s ? { q: s.q, o: s.o } : null });
+  const c = await row(p.uid!), m = CH1[c.mission - 1], s = m?.steps[c.step];
+  send(p, { type: 'state', money: c.money, reputation: c.reputation, xp: c.xp, earned: c.earned, mission: c.mission, lives: 3 - c.mistakes,
+    task: s ? { say: m.say, pay: m.pay, xp: m.xp, q: s.q, o: s.o, cost: s.cost, spot: SPOTS[s.at], seq: Array.isArray(s.a) } : null });
 }
 
 async function handle(p: P, m: any, ip: string, wss: WebSocketServer) {
@@ -57,6 +58,7 @@ async function handle(p: P, m: any, ip: string, wss: WebSocketServer) {
     for (const o of wss.clients as Set<P>) if (o !== p && o.uid === user.id) { send(o, { type: 'replaced' }); leave(o); o.uid = undefined; o.close(); }
     p.uid = user.id; p.name = user.name;
     send(p, { type: 'auth', token, id: user.id, name: user.name });
+    send(p, { type: 'catalog', chapters: CHAPTERS, titles: TITLES, playable: CH1.length });
     return state(p);
   }
   if (!p.uid) throw new Error('Still connecting. Try again.');
@@ -89,20 +91,27 @@ async function handle(p: P, m: any, ip: string, wss: WebSocketServer) {
     return cast(p.room, { type: 'chat', name: p.name, text });
   }
   if (m.type === 'answer') {
-    if (Math.hypot(p.x, p.z + 4) > 3) throw new Error('Go to the workbench.');
-    const step = (await db.query('SELECT step FROM missions WHERE user_id=$1', [p.uid])).rows[0].step;
-    if (!STEPS[step]) return;
-    if (m.choice !== STEPS[step].a) {
-      await db.query('UPDATE missions SET mistakes=mistakes+1 WHERE user_id=$1', [p.uid]);
-      throw new Error('That did not fix it. ₹100 comes off the bill.');
+    const c = await row(p.uid), mi = CH1[c.mission - 1], s = mi?.steps[c.step];
+    if (!s) return;
+    const [x, z] = SPOTS[s.at];
+    if (Math.hypot(p.x - x, p.z - z) > 2) throw new Error('Walk to the yellow ring first.');
+    if (s.a !== undefined && JSON.stringify(m.choice) !== JSON.stringify(s.a)) {
+      const lost = c.mistakes >= 2;
+      await db.query('UPDATE campaign SET mistakes=$2, step=$3 WHERE user_id=$1', [p.uid, lost ? 0 : c.mistakes + 1, lost ? 0 : c.step]);
+      await state(p);
+      throw new Error(lost ? 'Mission failed. Try it again from the start.' : 'That is not right.');
     }
-    if (step < STEPS.length - 1) await db.query('UPDATE missions SET step=step+1 WHERE user_id=$1 AND step=$2', [p.uid, step]);
-    else {
-      const paid = await db.query(`WITH m AS (UPDATE missions SET step=step+1 WHERE user_id=$1 AND step=$2 RETURNING mistakes),
-        t AS (INSERT INTO transactions(user_id,kind,amount) SELECT $1,'mission1',1500-LEAST(mistakes,5)*100 FROM m RETURNING amount)
-        UPDATE users SET money=money+t.amount, reputation=reputation+10 FROM t WHERE id=$1 RETURNING t.amount`, [p.uid, step]);
-      if (paid.rows[0]) send(p, { type: 'paid', amount: paid.rows[0].amount });
-    }
+    const order = s.orders && c.earned < s.orders ? 500 : 0;
+    const more = order && c.earned + order < s.orders!;
+    const done = !more && c.step === mi.steps.length - 1;
+    const pay = order + (done ? mi.pay : 0), cost = s.cost ?? 0;
+    const r = await db.query(`WITH c AS (UPDATE campaign SET mission=$4, step=$5, mistakes=$6, xp=xp+$7, earned=earned+$8
+        WHERE user_id=$1 AND mission=$2 AND step=$3 AND earned=$11 AND (SELECT money FROM users WHERE id=$1)>=$9 RETURNING user_id)
+      UPDATE users SET money=money+$8-$9, reputation=reputation+$10 FROM c WHERE id=user_id RETURNING id`,
+      [p.uid, c.mission, c.step, done ? c.mission + 1 : c.mission, done ? 0 : more ? c.step : c.step + 1, done ? 0 : c.mistakes,
+       done ? mi.xp : 0, pay, cost, done ? 10 : 0, c.earned]);
+    if (!r.rowCount) throw new Error(cost > c.money ? 'Not enough money.' : 'Try again.');
+    if (done) send(p, { type: 'paid', amount: mi.pay, xp: mi.xp, mission: c.mission });
     return state(p);
   }
 }
