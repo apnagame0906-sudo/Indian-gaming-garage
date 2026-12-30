@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
-import { randomBytes, randomInt, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+import { randomBytes, randomInt, createHash } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import pg from 'pg';
 
@@ -41,36 +41,25 @@ async function state(p: P) {
 }
 
 async function handle(p: P, m: any, ip: string, wss: WebSocketServer) {
-  if (m.type === 'register' || m.type === 'login' || m.type === 'resume') {
+  if (m.type === 'guest' || m.type === 'resume') {
     const n = (attempts.get(ip) ?? 0) + 1; attempts.set(ip, n);
     if (n > 20) throw new Error('Too many attempts. Wait a minute.');
     let user: any, token = String(m.token ?? '');
     if (m.type === 'resume') {
-      user = (await db.query('SELECT u.id,u.name FROM sessions s JOIN users u ON u.id=s.user_id WHERE token=$1 AND expires>now()', [sha(token)])).rows[0];
+      user = (await db.query(`UPDATE sessions s SET expires=now()+interval '90 days' FROM users u WHERE u.id=s.user_id AND token=$1 AND expires>now() RETURNING u.id,u.name`, [sha(token)])).rows[0];
       if (!user) return send(p, { type: 'expired' });
     } else {
-      const name = String(m.name ?? ''), pass = String(m.pass ?? '');
-      if (!/^\w{3,16}$/.test(name) || pass.length < 8 || pass.length > 100) throw new Error('Username: 3–16 letters or numbers. Password: at least 8 characters.');
-      if (m.type === 'register') {
-        const salt = randomBytes(16).toString('hex');
-        const r = await db.query(`WITH u AS (INSERT INTO users(name,pass) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING id,name),
-          x AS (INSERT INTO missions(user_id) SELECT id FROM u) SELECT * FROM u`, [name, salt + ':' + scryptSync(pass, salt, 32).toString('hex')]);
-        user = r.rows[0];
-        if (!user) throw new Error('That username is taken.');
-      } else {
-        user = (await db.query('SELECT * FROM users WHERE name=$1', [name])).rows[0];
-        const [salt, hash] = user?.pass.split(':') ?? [];
-        if (!user || !timingSafeEqual(Buffer.from(hash, 'hex'), scryptSync(pass, salt, 32))) throw new Error('Wrong username or password.');
-      }
+      user = (await db.query(`WITH u AS (INSERT INTO users(name,pass) VALUES($1,'-') RETURNING id,name),
+        x AS (INSERT INTO missions(user_id) SELECT id FROM u) SELECT * FROM u`, ['Guest_' + randomBytes(4).toString('hex')])).rows[0];
       token = randomBytes(32).toString('hex');
-      await db.query(`INSERT INTO sessions VALUES($1,$2,now()+interval '7 days')`, [sha(token), user.id]);
+      await db.query(`INSERT INTO sessions VALUES($1,$2,now()+interval '90 days')`, [sha(token), user.id]);
     }
     for (const o of wss.clients as Set<P>) if (o !== p && o.uid === user.id) { send(o, { type: 'replaced' }); leave(o); o.uid = undefined; o.close(); }
     p.uid = user.id; p.name = user.name;
     send(p, { type: 'auth', token, id: user.id, name: user.name });
     return state(p);
   }
-  if (!p.uid) throw new Error('Log in first.');
+  if (!p.uid) throw new Error('Still connecting. Try again.');
   if (m.type === 'create' || m.type === 'join') {
     const code = m.type === 'create' ? randomBytes(4).toString('hex').toUpperCase() : String(m.code ?? '').toUpperCase();
     if (m.type === 'join' && !rooms.has(code)) throw new Error('No room has that code.');
@@ -127,7 +116,7 @@ const wss = new WebSocketServer({ server, maxPayload: 2048 });
 wss.on('connection', (ws, req) => {
   const p = ws as P; p.hits = [];
   p.on('message', async raw => {
-    try { await handle(p, JSON.parse(String(raw)), req.socket.remoteAddress!, wss); }
+    try { await handle(p, JSON.parse(String(raw)), String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress).split(',')[0], wss); }
     catch (e: any) {
       if (e.code) console.error(e);
       send(p, { type: 'error', text: e.code ? 'Server problem. Try again.' : e.message });
