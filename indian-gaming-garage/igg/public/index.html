@@ -9,8 +9,7 @@ input,button{font:inherit;padding:6px 10px;margin:3px 0;border:0}button{backgrou
 #msg{left:50%;bottom:10px;transform:translateX(-50%)}#log{max-height:120px;overflow:auto}[hidden]{display:none}
 </style>
 <div class="box" id="menu"><h1>Indian Gaming Garage</h1><p>From a Small Garage to India's Gaming Empire!</p>
-<div id="auth"><input id="name" placeholder="Username"><input id="pass" type="password" placeholder="Password (8+)"><br><button id="login">Log in</button> <button id="register">Create account</button></div>
-<div id="lobby" hidden><button id="create">Create private room</button><br><input id="code" placeholder="Room code"> <button id="join">Join room</button></div></div>
+<div id="lobby"><button id="create">Create private room</button><br><input id="code" placeholder="Room code"> <button id="join">Join room</button></div></div>
 <div class="box" id="hud" hidden></div><div class="box" id="task" hidden></div>
 <div class="box" id="chat" hidden><div id="log"></div><input id="say" placeholder="Enter to chat" maxlength="140"></div>
 <div class="box" id="msg">WASD move, Shift run, Space jump, drag to look, E at the workbench</div>
@@ -31,13 +30,14 @@ function person(color,name){const g=new T.Group();box(.7,.9,.4,color,0,.95,0,g);
 person('#0f8b8d','Customer (NPC)').position.set(2.2,0,-5);
 let ws,me=null,myId,inRoom=false,task=null,yaw=0,vy=0,last=0,sent=0;const others=new Map(),keys={};
 const send=m=>ws.readyState===1&&ws.send(JSON.stringify(m)), note=t=>$('msg').textContent=t;
-let token=sessionStorage.getItem('t'),room=null;
+let token=localStorage.getItem('t'),room=null;
 function connect(){ws=new WebSocket(location.origin.replace(/^http/,'ws'));
- ws.onopen=()=>token&&send({type:'resume',token});
+ ws.onopen=()=>send(token?{type:'resume',token}:{type:'guest'});
  ws.onclose=()=>{note('Connection lost. Reconnecting…');setTimeout(connect,2000)};
  ws.onmessage=e=>{const m=JSON.parse(e.data);
-  if(m.type==='auth'){token=m.token;myId=m.id;sessionStorage.setItem('t',token);$('auth').hidden=true;$('lobby').hidden=false;if(room)send({type:'join',code:room})}
-  if(m.type==='expired'||m.type==='replaced'){sessionStorage.clear();token=null;if(m.type==='replaced')ws.onclose=null;note(m.type==='expired'?'Session ended. Log in again.':'You logged in elsewhere.')}
+  if(m.type==='auth'){token=m.token;myId=m.id;localStorage.setItem('t',token);if(room)send({type:'join',code:room})}
+  if(m.type==='expired'){localStorage.removeItem('t');token=null;send({type:'guest'})}
+  if(m.type==='replaced'){ws.onclose=null;note('The game is open in another tab. Refresh to play here.')}
   if(m.type==='error'){note(m.text);if(m.text.startsWith('No room'))room=null}
   if(m.type==='state'){$('hud').textContent=`₹${m.money}   Reputation ${m.reputation}`;task=m.task;if(!$('task').hidden)showTask()}
   if(m.type==='paid'){note(`DF Player Mini plays! Customer paid ₹${m.amount}.`);beep()}
@@ -51,7 +51,6 @@ function connect(){ws=new WebSocket(location.origin.replace(/^http/,'ws'));
   if(m.type==='chat'){const d=document.createElement('div');d.textContent=`${m.name}: ${m.text}`;$('log').append(d);$('log').scrollTop=1e6}
  }}
 connect();
-for(const t of['login','register'])$(t).onclick=()=>send({type:t,name:$('name').value,pass:$('pass').value});
 $('create').onclick=()=>send({type:'create'});$('join').onclick=()=>send({type:'join',code:$('code').value.trim()});
 function showTask(){const el=$('task');el.replaceChildren();el.hidden=false;const p=document.createElement('p');el.append(p);
  if(!task){p.textContent='Mission complete: The first customer.';return}
