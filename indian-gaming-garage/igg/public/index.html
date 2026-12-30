@@ -12,7 +12,10 @@ input,button{font:inherit;padding:6px 10px;margin:3px 0;border:0}button{backgrou
 <div id="lobby"><button id="create">Create private room</button><br><input id="code" placeholder="Room code"> <button id="join">Join room</button></div></div>
 <div class="box" id="hud" hidden></div><div class="box" id="task" hidden></div>
 <div class="box" id="chat" hidden><div id="log"></div><input id="say" placeholder="Enter to chat" maxlength="140"></div>
-<div class="box" id="msg">WASD move, Shift run, Space jump, drag to look, E at the workbench</div>
+<div class="box" id="msg">WASD move, Shift run, Space jump, drag to look, E at the yellow ring, J for missions</div>
+<div class="box" id="list" hidden></div>
+<style>#list{left:50%;top:8%;transform:translateX(-50%);width:min(90vw,460px);max-width:none;max-height:75vh;overflow:auto}#task{top:auto;bottom:70px}#book{position:fixed;left:10px;top:70px}</style>
+<button id="book" hidden>Missions (J)</button>
 <script type="module">
 import * as T from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
 const $=id=>document.getElementById(id), scene=new T.Scene(), cam=new T.PerspectiveCamera(60,innerWidth/innerHeight,.1,100), ren=new T.WebGLRenderer({antialias:true});
@@ -28,7 +31,10 @@ const s=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(c)}));s.scale
 label('शर्मा गेमिंग गैराज  •  SIKAR',7,0,3.6,-8.6);
 function person(color,name){const g=new T.Group();box(.7,.9,.4,color,0,.95,0,g);box(.45,.45,.45,'#c68a62',0,1.65,0,g);box(.25,.5,.3,'#263238',-.18,.25,0,g);box(.25,.5,.3,'#263238',.18,.25,0,g);label(name,1.6,0,2.2,0,g);scene.add(g);return g}
 person('#0f8b8d','Customer (NPC)').position.set(2.2,0,-5);
-let ws,me=null,myId,inRoom=false,task=null,yaw=0,vy=0,last=0,sent=0;const others=new Map(),keys={};
+const ring=new T.Mesh(new T.TorusGeometry(.8,.08,8,32),new T.MeshBasicMaterial({color:'#f5b700'}));ring.rotation.x=Math.PI/2;scene.add(ring);
+const neon=new T.Group();scene.add(neon);label('✨ GAMING GARAGE ✨',5,0,2.6,-8.5,neon);neon.visible=false;
+box(2,1,1,'#0f8b8d',7,.5,6);label('Market',1.6,7,1.8,6);box(.4,.8,.2,'#f5b700',7.5,1.2,-8.7);
+let cat=null,mission=1,picked=[],ws,me=null,myId,inRoom=false,task=null,yaw=0,vy=0,last=0,sent=0;const others=new Map(),keys={};
 const send=m=>ws.readyState===1&&ws.send(JSON.stringify(m)), note=t=>$('msg').textContent=t;
 let token=localStorage.getItem('t'),room=null;
 function connect(){ws=new WebSocket(location.origin.replace(/^http/,'ws'));
@@ -39,8 +45,11 @@ function connect(){ws=new WebSocket(location.origin.replace(/^http/,'ws'));
   if(m.type==='expired'){localStorage.removeItem('t');token=null;send({type:'guest'})}
   if(m.type==='replaced'){ws.onclose=null;note('The game is open in another tab. Refresh to play here.')}
   if(m.type==='error'){note(m.text);if(m.text.startsWith('No room'))room=null}
-  if(m.type==='state'){$('hud').textContent=`₹${m.money}   Reputation ${m.reputation}`;task=m.task;if(!$('task').hidden)showTask()}
-  if(m.type==='paid'){note(`DF Player Mini plays! Customer paid ₹${m.amount}.`);beep()}
+  if(m.type==='catalog'){cat=m;$('book').hidden=false}
+  if(m.type==='state'){$('hud').textContent=`₹${m.money}  XP ${m.xp}  Reputation ${m.reputation}`;task=m.task;mission=m.mission;picked=[];
+   if(task)task.info=`Mission ${m.mission}. ${task.say} Reward ₹${task.pay} + ${task.xp} XP. Tries left: ${m.lives}.${m.mission===9?` Earned ₹${m.earned}.`:''}`;
+   ring.visible=!!task;if(task)ring.position.set(task.spot[0],.1,task.spot[1]);neon.visible=m.mission>10;if(!$('task').hidden)showTask()}
+  if(m.type==='paid'){note(`Mission ${m.mission} complete! +₹${m.amount}, +${m.xp} XP.`);beep()}
   if(m.type==='roster'){room=m.code;inRoom=true;$('menu').hidden=true;$('hud').hidden=$('chat').hidden=false;note(`Room code ${m.code}. ${m.players.length}/8 players. Share the code with friends.`);
    const ids=new Set(m.players.map(p=>p.id));
    for(const[id,o]of others)if(!ids.has(id)){scene.remove(o.g);others.delete(id)}
@@ -52,14 +61,23 @@ function connect(){ws=new WebSocket(location.origin.replace(/^http/,'ws'));
  }}
 connect();
 $('create').onclick=()=>send({type:'create'});$('join').onclick=()=>send({type:'join',code:$('code').value.trim()});
-function showTask(){const el=$('task');el.replaceChildren();el.hidden=false;const p=document.createElement('p');el.append(p);
- if(!task){p.textContent='Mission complete: The first customer.';return}
- p.textContent=`Customer budget ₹1,500. ${task.q}`;task.o.forEach((o,i)=>{const b=document.createElement('button');b.textContent=o;b.onclick=()=>send({type:'answer',choice:i});el.append(b,document.createElement('br'))})}
+function button(el,text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;el.append(b,document.createElement('br'));return b}
+function line(el,text){const p=document.createElement('p');p.textContent=text;el.append(p)}
+function showTask(){const el=$('task');el.replaceChildren();el.hidden=false;
+ if(!task){line(el,'Chapter 1 complete. Chapter 2 is not built yet.');return}
+ line(el,task.info);line(el,task.q);
+ if(!task.o)button(el,task.cost?`Buy for ₹${task.cost}`:'Do it',()=>send({type:'answer'}));
+ else task.o.forEach((o,i)=>{const b=button(el,o,()=>{if(!task.seq)return send({type:'answer',choice:i});picked.push(i);b.disabled=true;if(picked.length===task.o.length)send({type:'answer',choice:picked})})})}
+function book(){const el=$('list');if(!(el.hidden=!el.hidden)){el.replaceChildren();button(el,'Close',book);
+ cat.titles.forEach((t,i)=>{if(i%10===0)line(el,`Chapter ${i/10+1}: ${cat.chapters[i/10]} (${['Easy','Easy','Medium','Medium','Hard','Hard'][i/10]})`);
+  const n=i+1,d=document.createElement('div');d.textContent=`${n}. ${t}: ${n>cat.playable?'not built yet':n<mission?'completed':n===mission?'open':'locked'}`;el.append(d)})}}
+$('book').onclick=book;
 function beep(){const a=new AudioContext();[523,659,784].forEach((f,i)=>{const o=a.createOscillator();o.frequency.value=f;o.connect(a.destination);o.start(a.currentTime+i*.2);o.stop(a.currentTime+i*.2+.18)})}
 onkeydown=e=>{if(e.target.tagName==='INPUT'){if(e.key==='Enter'&&e.target.id==='say'){send({type:'chat',text:e.target.value});e.target.value='';e.target.blur()}return}
  keys[e.code]=true;if(e.code==='Enter'&&inRoom){e.preventDefault();$('say').focus()}
- if(e.code==='Escape')$('task').hidden=true;
- if(e.code==='KeyE'&&me){if(Math.hypot(me.position.x,me.position.z+4)<3)showTask();else note('Walk to the workbench first.')}};
+ if(e.code==='Escape')$('task').hidden=$('list').hidden=true;
+ if(e.code==='KeyJ'&&cat)book();
+ if(e.code==='KeyE'&&me){if(!task||Math.hypot(me.position.x-task.spot[0],me.position.z-task.spot[1])<2)showTask();else note('Walk to the yellow ring first.')}};
 onkeyup=e=>keys[e.code]=false;onblur=()=>Object.keys(keys).forEach(k=>keys[k]=false);
 ren.domElement.onpointermove=e=>{if(e.buttons)yaw-=e.movementX*.006};
 ren.setAnimationLoop(now=>{const dt=Math.min((now-last)/1000,.05);last=now;
