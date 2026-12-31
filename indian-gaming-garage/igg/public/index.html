@@ -12,7 +12,7 @@ input,button{font:inherit;padding:6px 10px;margin:3px 0;border:0}button{backgrou
 <div id="lobby"><button id="create">Create private room</button><br><input id="code" placeholder="Room code"> <button id="join">Join room</button></div></div>
 <div class="box" id="hud" hidden></div><div class="box" id="task" hidden></div>
 <div class="box" id="chat" hidden><div id="log"></div><input id="say" placeholder="Enter to chat" maxlength="140"></div>
-<div class="box" id="msg">WASD move, Shift run, Space jump, drag to look, E at the yellow ring, J for missions, G for low graphics</div>
+<div class="box" id="msg">WASD move, Shift run, Space jump, click then move the mouse to look, E at the yellow ring, J for missions, G for low graphics</div>
 <div class="box" id="list" hidden></div>
 <style>#list{left:50%;top:8%;transform:translateX(-50%);width:min(90vw,460px);max-width:none;max-height:75vh;overflow:auto}#task{top:auto;bottom:70px}#book{position:fixed;left:10px;top:70px}</style>
 <button id="book" hidden>Missions (J)</button>
@@ -56,6 +56,7 @@ function label(text,w,x,y,z,to=scene){const c=document.createElement('canvas');c
 const s=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(c)}));s.scale.set(w,w*96/512,1);s.position.set(x,y,z);to.add(s)}
 label('शर्मा गेमिंग गैराज  •  SIKAR',7,0,3.6,-8.6);
 const UP=new T.Vector3(0,1,0),V=(x,y,z)=>new T.Vector3(x,y,z),people=[];
+const smile=new T.TorusGeometry(.075,.016,6,16,Math.PI),ring0=new T.TorusGeometry(.045,.016,8,20);
 function bone(g,c,len){return box(.17,len,.17,c,0,0,0,g)}
 function between(m,a,b){m.position.addVectors(a,b).multiplyScalar(.5);m.quaternion.setFromUnitVectors(UP,b.clone().sub(a).normalize())}
 // two-bone inverse kinematics: find the knee or elbow so the end reaches the target
@@ -64,7 +65,14 @@ function ik(l,target,bend){const d=target.clone().sub(l.root),n=T.MathUtils.clam
  between(l.a,l.root,joint);between(l.b,joint,l.root.clone().addScaledVector(d,n))}
 function person(color,name){const g=new T.Group();box(.6,.75,.35,color,0,1.08,0,g);box(.45,.45,.45,'#c68a62',0,1.68,0,g);label(name,1.6,0,2.2,0,g);
  const limb=(x,y,len,c)=>({root:V(x,y,0),len,a:bone(g,c,len),b:bone(g,c,len)});
- g.userData={legs:[-.16,.16].map(x=>limb(x,.75,.39,'#263238')),arms:[-.4,.4].map(x=>limb(x,1.4,.36,color)),last:V(0,0,0),phase:0};people.push(g);scene.add(g);return g}
+ g.userData={legs:[-.16,.16].map(x=>limb(x,.75,.39,'#263238')),arms:[-.4,.4].map(x=>limb(x,1.4,.36,color)),last:V(0,0,0),phase:0};const ink=new T.MeshBasicMaterial({color:'#2b1610'}),part=(geo,x,y)=>{const m=new T.Mesh(geo,ink);m.position.set(x,y,.235);g.add(m);return m};
+ g.userData.face={eyes:[-.1,.1].map(x=>part(new T.SphereGeometry(.035,8,8),x,1.73)),brows:[-.1,.1].map(x=>part(new T.BoxGeometry(.11,.022,.02),x,1.81)),mouth:part(smile,0,1.59),mood:'',until:0};
+ people.push(g);scene.add(g);return g}
+function feel(g,mood){if(g)Object.assign(g.userData.face,{mood,until:performance.now()+2500})}
+function express(g){const f=g.userData.face,now=performance.now(),m=now<f.until?f.mood:g.position.y>.05?'surprise':'';
+ f.eyes.forEach(e=>e.scale.y=(now+g.id*370)%3500<120?.15:1);
+ f.brows.forEach((b,i)=>{b.rotation.z=m==='sad'?(i?-.35:.35):0;b.position.y=m==='surprise'?1.84:1.81});
+ f.mouth.geometry=m==='surprise'?ring0:smile;f.mouth.rotation.z=m==='sad'?0:Math.PI;f.mouth.scale.y=m?1:.45}
 function animate(g){const u=g.userData,moved=Math.hypot(g.position.x-u.last.x,g.position.z-u.last.z);u.last.copy(g.position);u.phase+=moved*4;const k=moved>.003?1:0;g.updateMatrixWorld();
  u.legs.forEach((l,i)=>{const p=u.phase+i*Math.PI;ik(l,V(l.root.x,Math.max(0,Math.sin(p))*.2*k,Math.cos(p)*.25*k),V(0,0,1))});
  const near=!k&&Math.hypot(g.position.x,g.position.z+4.2)<1.8;
@@ -103,12 +111,12 @@ function connect(){ws=new WebSocket(location.origin.replace(/^http/,'ws'));
   if(m.type==='auth'){token=m.token;myId=m.id;localStorage.setItem('t',token);if(room)send({type:'join',code:room})}
   if(m.type==='expired'){localStorage.removeItem('t');token=null;send({type:'guest'})}
   if(m.type==='replaced'){ws.onclose=null;note('The game is open in another tab. Refresh to play here.')}
-  if(m.type==='error'){note(m.text);if(m.text.startsWith('No room'))room=null}
+  if(m.type==='error'){feel(me,'sad');note(m.text);if(m.text.startsWith('No room'))room=null}
   if(m.type==='catalog'){cat=m;$('book').hidden=false}
   if(m.type==='state'){$('hud').textContent=`₹${m.money}  XP ${m.xp}  Reputation ${m.reputation}`;task=m.task;mission=m.mission;picked=[];
    if(task)task.info=`Mission ${m.mission}. ${task.say} Reward ₹${task.pay} + ${task.xp} XP. Tries left: ${m.lives}.${m.mission===9?` Earned ₹${m.earned}.`:''}`;
    ring.visible=!!task;if(task)ring.position.set(task.spot[0],.1,task.spot[1]);neon.visible=m.mission>10;if(!$('task').hidden)showTask()}
-  if(m.type==='paid'){note(`Mission ${m.mission} complete! +₹${m.amount}, +${m.xp} XP.`);beep()}
+  if(m.type==='paid'){feel(me,'happy');feel(people[0],'happy');note(`Mission ${m.mission} complete! +₹${m.amount}, +${m.xp} XP.`);beep()}
   if(m.type==='roster'){room=m.code;inRoom=true;$('menu').hidden=true;$('hud').hidden=$('chat').hidden=false;note(`Room code ${m.code}. ${m.players.length}/8 players. Share the code with friends.`);
    const ids=new Set(m.players.map(p=>p.id));
    for(const[id,o]of others)if(!ids.has(id)){scene.remove(o.g);people.splice(people.indexOf(o.g),1);others.delete(id)}
@@ -122,12 +130,12 @@ connect();
 $('create').onclick=()=>send({type:'create'});$('join').onclick=()=>send({type:'join',code:$('code').value.trim()});
 function button(el,text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;el.append(b,document.createElement('br'));return b}
 function line(el,text){const p=document.createElement('p');p.textContent=text;el.append(p)}
-function showTask(){const el=$('task');el.replaceChildren();el.hidden=false;
+function showTask(){document.exitPointerLock();const el=$('task');el.replaceChildren();el.hidden=false;
  if(!task){line(el,'Chapter 1 complete. Chapter 2 is not built yet.');return}
  line(el,task.info);line(el,task.q);
  if(!task.o)button(el,task.cost?`Buy for ₹${task.cost}`:'Do it',()=>send({type:'answer'}));
  else task.o.forEach((o,i)=>{const b=button(el,o,()=>{if(!task.seq)return send({type:'answer',choice:i});picked.push(i);b.disabled=true;if(picked.length===task.o.length)send({type:'answer',choice:picked})})})}
-function book(){const el=$('list');if(!(el.hidden=!el.hidden)){el.replaceChildren();button(el,'Close',book);
+function book(){document.exitPointerLock();const el=$('list');if(!(el.hidden=!el.hidden)){el.replaceChildren();button(el,'Close',book);
  cat.titles.forEach((t,i)=>{if(i%10===0)line(el,`Chapter ${i/10+1}: ${cat.chapters[i/10]} (${['Easy','Easy','Medium','Medium','Hard','Hard'][i/10]})`);
   const n=i+1,d=document.createElement('div');d.textContent=`${n}. ${t}: ${n>cat.playable?'not built yet':n<mission?'completed':n===mission?'open':'locked'}`;el.append(d)})}}
 $('book').onclick=book;
@@ -139,17 +147,19 @@ onkeydown=e=>{if(e.target.tagName==='INPUT'){if(e.key==='Enter'&&e.target.id==='
  if(e.code==='KeyG'){fancy=!fancy;mirror.visible=dust.visible=mist.visible=sun.castShadow=fancy}
  if(e.code==='KeyE'&&me){if(!task||Math.hypot(me.position.x-task.spot[0],me.position.z-task.spot[1])<2)showTask();else note('Walk to the yellow ring first.')}};
 onkeyup=e=>keys[e.code]=false;onblur=()=>Object.keys(keys).forEach(k=>keys[k]=false);
-ren.domElement.onpointermove=e=>{if(e.buttons)yaw-=e.movementX*.006};
+let pitch=.3;ren.domElement.onpointermove=e=>{yaw-=e.movementX*.004;pitch=T.MathUtils.clamp(pitch+e.movementY*.003,-.2,.9)};
+ren.domElement.onclick=()=>inRoom&&ren.domElement.requestPointerLock();
 ren.setAnimationLoop(now=>{const dt=Math.min((now-last)/1000,.05);last=now;
  if(me){const f=(keys.KeyW?1:0)-(keys.KeyS?1:0),s=(keys.KeyD?1:0)-(keys.KeyA?1:0),p=me.position;
   if(f||s){const v=(keys.ShiftLeft?7:4)*dt/Math.hypot(f,s),dx=(-Math.sin(yaw)*f+Math.cos(yaw)*s)*v,dz=(-Math.cos(yaw)*f-Math.sin(yaw)*s)*v;
    const nx=T.MathUtils.clamp(p.x+dx,-8.6,8.6),nz=T.MathUtils.clamp(p.z+dz,-8.6,8.6);if(!blocked(nx,p.z))p.x=nx;if(!blocked(p.x,nz))p.z=nz;me.rotation.y=Math.atan2(dx,dz)}
   if(keys.Space&&p.y===0)vy=5;vy-=14*dt;p.y=Math.max(0,p.y+vy*dt);if(!p.y)vy=0;
   if(now-sent>60){sent=now;send({type:'move',x:p.x,y:p.y,z:p.z,r:me.rotation.y})}
-  cam.position.set(p.x+Math.sin(yaw)*7,4.5,p.z+Math.cos(yaw)*7);cam.lookAt(p.x,1,p.z)}
+  const sx=Math.sin(yaw),cz=Math.cos(yaw);let d=7;if(sx)d=Math.min(d,((sx>0?8.4:-8.4)-p.x)/sx);if(cz<0)d=Math.min(d,(-8.4-p.z)/cz);d=Math.max(d,.3);
+  cam.position.set(p.x+sx*d,Math.max(1.8,3.2+pitch*4+(7-d)*.45),p.z+cz*d);cam.lookAt(p.x,1.3,p.z)}
  else{cam.position.set(0,6,10);cam.lookAt(0,1,-4)}
  for(const{g,to}of others.values()){const k=1-Math.exp(-12*dt);g.position.lerp(new T.Vector3(to.x,to.y,to.z),k);g.rotation.y=to.r}
  dust.position.y=Math.sin(now*.0004)*.2;dust.rotation.y=now*.00002;mist.rotation.y=-now*.00004;
- people.forEach(animate);
+ people.forEach(animate);people.forEach(express);
  fancy?composer.render():ren.render(scene,cam)});
 </script>
