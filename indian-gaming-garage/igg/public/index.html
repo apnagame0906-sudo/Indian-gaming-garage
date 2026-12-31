@@ -91,6 +91,8 @@ composer.addPass(new ShaderPass({uniforms:{tDiffuse:{value:null}},vertexShader:'
 fragmentShader:'uniform sampler2D tDiffuse;varying vec2 v;void main(){vec3 c=texture2D(tDiffuse,v).rgb;float l=dot(c,vec3(.299,.587,.114));c=mix(vec3(l),c,1.15);c=(c-.5)*1.08+.5;c*=mix(vec3(.93,1.,1.08),vec3(1.07,1.,.92),l);c*=1.-.35*smoothstep(.35,.8,distance(v,vec2(.5)));gl_FragColor=vec4(c,1.);}'}));
 composer.addPass(new AfterimagePass(.45));
 let fancy=true;
+const solid=[[0,-5,1.5,.6],[-5,-7,.8,.5],[-5,-8.8,.8,.15],[7,6,1,.5],[2.2,-5,.35,.25],[-8.55,-3.6,.25,2.6]];
+const blocked=(x,z)=>solid.some(([a,b,w,d])=>Math.abs(x-a)<w+.35&&Math.abs(z-b)<d+.3);
 let cat=null,mission=1,picked=[],ws,me=null,myId,inRoom=false,task=null,yaw=0,vy=0,last=0,sent=0;const others=new Map(),keys={};
 const send=m=>ws.readyState===1&&ws.send(JSON.stringify(m)), note=t=>$('msg').textContent=t;
 let token=localStorage.getItem('t'),room=null;
@@ -141,7 +143,7 @@ ren.domElement.onpointermove=e=>{if(e.buttons)yaw-=e.movementX*.006};
 ren.setAnimationLoop(now=>{const dt=Math.min((now-last)/1000,.05);last=now;
  if(me){const f=(keys.KeyW?1:0)-(keys.KeyS?1:0),s=(keys.KeyD?1:0)-(keys.KeyA?1:0),p=me.position;
   if(f||s){const v=(keys.ShiftLeft?7:4)*dt/Math.hypot(f,s),dx=(-Math.sin(yaw)*f+Math.cos(yaw)*s)*v,dz=(-Math.cos(yaw)*f-Math.sin(yaw)*s)*v;
-   p.x=T.MathUtils.clamp(p.x+dx,-8.6,8.6);p.z=T.MathUtils.clamp(p.z+dz,-8.6,8.6);me.rotation.y=Math.atan2(dx,dz)}
+   const nx=T.MathUtils.clamp(p.x+dx,-8.6,8.6),nz=T.MathUtils.clamp(p.z+dz,-8.6,8.6);if(!blocked(nx,p.z))p.x=nx;if(!blocked(p.x,nz))p.z=nz;me.rotation.y=Math.atan2(dx,dz)}
   if(keys.Space&&p.y===0)vy=5;vy-=14*dt;p.y=Math.max(0,p.y+vy*dt);if(!p.y)vy=0;
   if(now-sent>60){sent=now;send({type:'move',x:p.x,y:p.y,z:p.z,r:me.rotation.y})}
   cam.position.set(p.x+Math.sin(yaw)*7,4.5,p.z+Math.cos(yaw)*7);cam.lookAt(p.x,1,p.z)}
