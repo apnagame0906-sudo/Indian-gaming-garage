@@ -1,4 +1,4 @@
-export const SPOTS: Record<string, [number, number]> = { bench: [0,-4], customer: [2.2,-4], power: [7.5,-7], junk: [-7,-2], market: [7,5], sign: [0,-7.5] };
+export const SPOTS: Record<string, [number, number]> = { bench: [0,-4], customer: [2.2,-4], power: [7.5,-7], junk: [-7,-2], market: [12,16], sign: [0,-7.5] };
 type S = { at: string; q: string; go?: 1; o?: string[]; a?: number | number[]; cost?: number; orders?: number };
 const go = (at: string, q: string): S => ({ at, q, go: 1 });
 const pick = (at: string, q: string, o: string[], a: number): S => ({ at, q, o, a });

@@ -77,7 +77,7 @@ async function handle(p: P, m: any, ip: string, wss: WebSocketServer) {
     const { x, y, z, r } = m, now = Date.now();
     if (![x, y, z, r].every(Number.isFinite)) return;
     const max = 9 * Math.min((now - p.t) / 1000, 1) + 0.5;
-    if (Math.hypot(x - p.x, z - p.z) > max || Math.abs(x) > 9 || Math.abs(z) > 9 || y < 0 || y > 3)
+    if (Math.hypot(x - p.x, z - p.z) > max || Math.abs(x) > 28 || z < -9 || z > 30 || y < 0 || y > 3)
       return send(p, { type: 'snap', x: p.x, z: p.z });
     Object.assign(p, { x, y, z, r, t: now });
     return cast(p.room, { type: 'move', id: p.uid, x, y, z, r });
